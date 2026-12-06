@@ -204,14 +204,19 @@ async function isDirty() {
 /* ---------- 자동 복구 ---------- */
 const REC = 'hwp';
 let recoverBusy = false;
-// 고친 내용이 있으면 몇 초마다 문서를 보관소에 넣어 둔다. 저장하면 지운다.
+let recoverSig = null; // 마지막으로 보관한 문서의 변경 번호
+// 고친 내용이 있으면 5초마다 확인해, 바뀐 것이 있을 때만 문서를 보관소에 넣어 둔다. 저장하면 지운다.
 async function autoRecover() {
   if (recoverBusy || !studio || document.body.dataset.mode !== 'hwp') return;
   recoverBusy = true;
   try {
-    if (!(await isDirty())) return;
+    const st = await studio.getDocumentState();
+    if (!st.dirty) return;
+    const sig = `${st.documentEpoch}:${st.changeSeq}`;
+    if (sig === recoverSig) return; // 지난번 보관 뒤로 바뀐 것이 없다
     const bytes = await studio.exportHwp();
     const ok = await putRecovery(REC, { name: ctx.getName(), bytes, time: Date.now(), format: cur.format, dir: cur.dir });
+    if (ok) recoverSig = sig;
     ctx.setSaveState?.(ok ? `자동 복구 저장 ${clock()}` : '자동 복구 저장 불가');
   } catch { /* 다음 차례에 다시 */ } finally { recoverBusy = false; }
 }
@@ -222,7 +227,7 @@ export async function offerRecovery() {
   if (!rec?.bytes) return false;
   const when = new Date(rec.time).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   if (!confirm(`저장하지 못하고 닫힌 문서가 있습니다.\n\n문서: ${rec.name}\n마지막 자동 보관: ${when}\n\n되살릴까요? (아니오를 누르면 이 보관본은 지웁니다)`)) {
-    await delRecovery(REC);
+    { recoverSig = null; await delRecovery(REC); }
     return false;
   }
   const ok = await openHwp(new Uint8Array(rec.bytes), `${rec.name}.${rec.format === 'hwpx' ? 'hwpx' : 'hwp'}`, rec.dir ? `${rec.dir}\\${rec.name}` : null, undefined, true);
@@ -254,7 +259,7 @@ async function save(fmt) {
       download(bytes, `${name}.${fmt}`, fmt === 'hwpx' ? 'application/vnd.hancom.hwpx' : 'application/x-hwp');
     }
     await s.notifySaved(`${ctx.getName()}.${fmt}`).catch(() => {});
-    await delRecovery(REC);
+    { recoverSig = null; await delRecovery(REC); }
     ctx.setSaveState?.(`저장됨 ${clock()}`);
     ctx.toast(`한글 문서(.${fmt})로 저장했습니다`);
   } catch (e) {
@@ -317,7 +322,7 @@ export async function currentDoc() {
 // 클라우드에 저장한 뒤: "저장 안 한 내용" 표시와 자동 복구 보관본을 지운다
 export async function markSavedCloud() {
   try { await studio?.notifySaved(`${ctx.getName()}.${cur.format === 'hwpx' ? 'hwpx' : 'hwp'}`); } catch { /* 무시 */ }
-  await delRecovery(REC);
+  { recoverSig = null; await delRecovery(REC); }
   ctx.setSaveState?.(`클라우드 저장 ${clock()}`);
 }
 
@@ -342,7 +347,7 @@ export async function openHwp(bytes, fileName, filePath, origin, keepRecovery) {
   const s = await ensureStudio();
   if (await isDirty() && !confirm('지금 문서에 저장하지 않은 내용이 있습니다. 버리고 다른 문서를 열까요?')) return false;
   // 다른 문서를 열면 이전 문서의 자동 보관본은 필요 없다 (되살린 문서일 때만 남긴다)
-  if (!keepRecovery) await delRecovery(REC);
+  if (!keepRecovery) { recoverSig = null; await delRecovery(REC); }
   const base = fileName.replace(/\.(hwpx?|docx)$/i, '');
   const res = await s.loadFile(bytes, origin === 'docx' ? `${base}.hwp` : fileName, { skipUnsavedGuard: true });
   cur.format = /\.hwpx$/i.test(fileName) ? 'hwpx' : 'hwp';
@@ -388,9 +393,10 @@ export function initHwp(context) {
   ribbonEl.addEventListener('click', onClick);
   $('#quickHwp')?.addEventListener('click', onClick);
   enabledTimer = setInterval(refreshEnabled, 1500);
-  setInterval(autoRecover, 15000);
+  setInterval(autoRecover, 5000);
   // 창을 내리거나 닫기 직전에도 한 번 보관한다
   document.addEventListener('visibilitychange', () => { if (document.hidden) autoRecover(); });
+  addEventListener('pagehide', () => autoRecover());
   // 리본을 누르고 돌아왔을 때 단추 상태를 바로 맞춘다
   addEventListener('blur', () => setTimeout(refreshEnabled, 200));
   return { enabledTimer };
