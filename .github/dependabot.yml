@@ -1,14 +1,15 @@
-# 쓰고 있는 부품에 보안 고침이 나오면 GitHub가 알려 주고 고침 요청(PR)을 만든다
+# 쓰고 있는 부품에 보안 고침이 나오면 GitHub가 알려 주고 고침 요청(PR)을 만든다.
+# npm은 보안 고침만 받는다(일반 버전 올리기는 끔: limit 0). 문서 엔진(@rhwp)은 우리가 고친 hwpcore라 함부로 바꾸면 안 된다.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /cloud
     schedule: { interval: weekly }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
