@@ -61,14 +61,23 @@ function toast(msg) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
 }
 
+// 남이 만든 문서에서 온 HTML을 화면에 넣기 전에 위험한 것을 지운다
+// (실행되는 태그, 이벤트 속성, javascript:·vbscript:·HTML data: 주소, 다른 곳으로 보내는 속성)
+const BAD_TAGS = 'script,style,iframe,frame,frameset,object,embed,applet,link,meta,base,form,input,button,textarea,select,option,noscript,template,portal,svg,math,audio,video,source,track';
+const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'data', 'poster', 'background', 'srcset', 'cite', 'longdesc', 'ping', 'lowsrc', 'dynsrc']);
+const BAD_URL = /^\s*(javascript|vbscript|livescript|data:(?!image\/(png|jpe?g|gif|webp|bmp);base64,))/i;
 function sanitize(html) {
   const d = new DOMParser().parseFromString(html, 'text/html');
-  d.querySelectorAll('script,style,iframe,object,embed,link,meta,form,input,button,textarea,select').forEach((e) => e.remove());
+  d.querySelectorAll(BAD_TAGS).forEach((e) => e.remove());
   d.querySelectorAll('*').forEach((e) => {
     for (const a of [...e.attributes]) {
       const n = a.name.toLowerCase();
-      if (n.startsWith('on') || ((n === 'href' || n === 'src') && /^\s*javascript:/i.test(a.value))) e.removeAttribute(a.name);
+      const v = a.value.replace(/[\u0000-\u0020]+/g, '');
+      if (n.startsWith('on') || n === 'srcdoc' || n === 'is' || n === 'autofocus') e.removeAttribute(a.name);
+      else if (URL_ATTRS.has(n) && BAD_URL.test(v)) e.removeAttribute(a.name);
+      else if (n === 'style' && /expression\s*\(|url\s*\(\s*['"]?\s*(javascript|vbscript)/i.test(a.value)) e.removeAttribute(a.name);
     }
+    if (e.tagName === 'A') { e.setAttribute('rel', 'noopener noreferrer'); if (e.getAttribute('target')) e.setAttribute('target', '_blank'); }
   });
   return d.body.innerHTML;
 }

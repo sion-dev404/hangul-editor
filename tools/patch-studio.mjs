@@ -90,3 +90,7 @@ if (fs.existsSync(pp)) {
   }
 }
 console.log('kogl-hook.js 복사 완료');
+// 콘텐츠 보안 정책(CSP)
+const { addStudioCsp } = await import('./studio-csp.mjs');
+addStudioCsp(dir);
+console.log('스튜디오 CSP 넣음');

@@ -2,11 +2,10 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://hangul-editor-cloud.hangul-editor-cloud.workers.dev http://127.0.0.1:8787; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <script>
-    // 예전 공유 링크(…/hangul-editor/#cloud=…)는 편집기로 바로 넘긴다
-    if (/^#cloud=/.test(location.hash)) location.replace('app.html' + location.hash);
-  </script>
+  <script src="./landing/redirect.js"></script>
   <title>한글 편집기 — 설치 없이 hwp 파일 열기·편집·워드 변환 (무료)</title>
   <meta name="description" content="한컴오피스 없이 브라우저에서 한글(hwp·hwpx) 문서와 워드(docx) 문서를 무료로 열고 고치세요. 한글↔워드 변환, 클라우드 공유, 공공누리 글꼴 175종. 맥·크롬북·윈도우 어디서나." />
   <meta name="keywords" content="hwp 열기, hwp 뷰어, 한글 파일 열기, 한글 없이 hwp, 맥 hwp, hwp 워드 변환, hwpx, 무료 한글 편집기" />
@@ -329,53 +328,6 @@
       <p>"한글"·"한컴오피스"는 ㈜한글과컴퓨터, "워드"는 Microsoft Corporation의 상표이며, 이 프로그램은 이들 회사와 관계가 없습니다.</p>
     </div>
   </footer>
-  <script>
-    // 지난번에 저장하지 못하고 닫힌 한글 문서가 있으면 첫 화면에서 바로 알린다 (보관소가 없으면 새로 만들지 않는다)
-    (async function () {
-      try {
-        if (indexedDB.databases) { const list = await indexedDB.databases(); if (!list.some((d) => d.name === 'hangul-editor-recovery')) return; }
-        const db = await new Promise((ok, no) => { const r = indexedDB.open('hangul-editor-recovery'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onupgradeneeded = () => { r.transaction.abort(); }; });
-        if (!db.objectStoreNames.contains('docs')) { db.close(); return; }
-        const rec = await new Promise((ok) => { const q = db.transaction('docs').objectStore('docs').get('hwp'); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); });
-        db.close();
-        if (!rec || !rec.bytes) return;
-        document.getElementById('recName').textContent = `“${rec.name}”`;
-        document.getElementById('recTime').textContent = `(마지막 보관 ${new Date(rec.time).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })})`;
-        document.getElementById('recover').classList.add('show');
-      } catch { /* 보관소를 못 읽으면 그냥 넘어간다 */ }
-    })();
-
-    // 문의 양식 → 클라우드 서버 문의함 (이메일 주소를 공개하지 않아 스팸 메일이 오지 않는다)
-    (function () {
-      var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-      var API = local ? 'http://127.0.0.1:8787' : 'https://hangul-editor-cloud.hangul-editor-cloud.workers.dev';
-      var form = document.getElementById('contactForm'), msg = document.getElementById('contactMsg');
-      var kind = '오류';
-      form.querySelectorAll('.kind').forEach(function (b) {
-        b.addEventListener('click', function () {
-          kind = b.dataset.kind;
-          form.querySelectorAll('.kind').forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
-        });
-      });
-      function say(t, ok) { msg.textContent = t; msg.className = ok ? 'ok' : 'bad'; }
-      form.addEventListener('submit', function (e) {
-        e.preventDefault();
-        var text = form.message.value.trim();
-        if (text.length < 5) { say('내용을 5자 이상 적어 주세요'); form.message.focus(); return; }
-        var btn = form.querySelector('[type=submit]');
-        btn.disabled = true; say('보내는 중…', true);
-        fetch(API + '/api/contact', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: kind, message: text, email: form.email.value.trim(), website: form.website.value })
-        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-          .then(function (x) {
-            if (x.ok) { form.reset(); say('보냈습니다. 고맙습니다! 🙏', true); }
-            else say((x.d && x.d.message) || '보내지 못했습니다. 잠시 뒤에 다시 해 주세요');
-          })
-          .catch(function () { say('보내지 못했습니다. 인터넷 연결을 확인해 주세요'); })
-          .finally(function () { btn.disabled = false; });
-      });
-    })();
-  </script>
+  <script src="./landing/landing.js" defer></script>
 </body>
 </html>

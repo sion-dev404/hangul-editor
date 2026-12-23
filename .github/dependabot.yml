@@ -1,0 +1,14 @@
+# 쓰고 있는 부품에 보안 고침이 나오면 GitHub가 알려 주고 고침 요청(PR)을 만든다
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /cloud
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

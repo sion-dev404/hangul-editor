@@ -112,6 +112,11 @@ async function acctCall(env, principal, path, body, method = 'POST') {
 const newSession = async (env, user, tv) => sign(env, 'ses', { ...user, tv, exp: Date.now() + SESSION_DAYS * 86400 * 1000 });
 const isPrincipal = (p) => EMAIL_RE.test(p) || ID_PRINCIPAL_RE.test(p);
 const clientIp = (req) => req.headers.get('CF-Connecting-IP') || 'local';
+// 남은 횟수만 보고 줄이지는 않는다
+async function ipPeek(env, req, what, max) {
+  const lim = env.LIMIT.get(env.LIMIT.idFromName(`ip:${what}:${clientIp(req)}`));
+  return (await (await lim.fetch('https://limit/peek', { method: 'POST', body: String(max) })).json()).ok;
+}
 async function ipLimit(env, req, what, max) {
   const lim = env.LIMIT.get(env.LIMIT.idFromName(`ip:${what}:${clientIp(req)}`));
   return (await (await lim.fetch('https://limit/take', { method: 'POST', body: String(max) })).json()).ok;
@@ -373,8 +378,7 @@ export class Vault {
 }
 
 /* ---------- 진입점 ---------- */
-export default {
-  async fetch(req, env) {
+async function route(req, env) {
     const url = new URL(req.url);
     const h = cors(req, env);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: h });
@@ -388,7 +392,8 @@ export default {
       // 운영자 문의함 (열쇠 ADMIN_KEY가 맞을 때만)
       if (url.pathname === '/admin') return new Response(adminPage(), { headers: SEC_HEADERS });
       if (url.pathname.startsWith('/admin/api/')) {
-        if (!env.ADMIN_KEY || !sameStr(req.headers.get('X-Admin-Key') || '', env.ADMIN_KEY)) return json({ error: 'key' }, 403);
+        if (!(await ipPeek(env, req, 'adminbad', 20))) return json({ error: 'limit' }, 429);
+        if (!env.ADMIN_KEY || !sameStr(req.headers.get('X-Admin-Key') || '', env.ADMIN_KEY)) { await ipLimit(env, req, 'adminbad', 20); return json({ error: 'key' }, 403); }
         const inbox = env.INBOX.get(env.INBOX.idFromName('inbox'));
         if (url.pathname === '/admin/api/list' && req.method === 'GET') return inbox.fetch('https://inbox/list');
         if (url.pathname === '/admin/api/delete' && req.method === 'POST') return inbox.fetch('https://inbox/delete', { method: 'POST', body: await req.text() });
@@ -479,10 +484,27 @@ export default {
       }
       return withCors(out, h);
     } catch (e) {
-      return json({ error: 'server', message: String((e && e.message) || e) }, 500, h);
+      console.error(e); // 자세한 오류는 서버 기록에만 남기고, 밖에는 알리지 않는다
+      return json({ error: 'server', message: '서버에서 문제가 생겼습니다. 잠시 뒤에 다시 해 주세요' }, 500, h);
     }
-  },
-};
+}
+
+// 모든 응답에 보안 머리글을 붙인다 (웹소켓 연결은 그대로)
+const PAGE_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+function secure(res) {
+  if (res.status === 101 || res.webSocket) return res;
+  const out = new Response(res.body, res);
+  const hd = out.headers;
+  hd.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  hd.set('X-Content-Type-Options', 'nosniff');
+  hd.set('Referrer-Policy', hd.get('Referrer-Policy') || 'no-referrer');
+  hd.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  hd.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if ((hd.get('Content-Type') || '').startsWith('text/html')) { hd.set('Content-Security-Policy', PAGE_CSP); hd.set('X-Frame-Options', 'DENY'); }
+  else hd.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  return out;
+}
+export default { async fetch(req, env) { return secure(await route(req, env)); } };
 function withCors(res, h) {
   const out = new Response(res.body, res);
   for (const [k, v] of Object.entries(h)) out.headers.set(k, v);
@@ -670,6 +692,7 @@ export class Limiter {
     const cur = (await this.state.storage.get('c')) || { day, n: 0 };
     if (cur.day !== day) { cur.day = day; cur.n = 0; }
     if (cur.n >= max) return json({ ok: false });
+    if (new URL(req.url).pathname === '/peek') return json({ ok: true, left: max - cur.n });
     cur.n++;
     await this.state.storage.put('c', cur);
     return json({ ok: true, left: max - cur.n });

@@ -41,8 +41,8 @@ tag = "v4"
 new_sqlite_classes = ["Inbox"]
 
 [vars]
-# 이 주소에서 연 편집기만 서버를 쓸 수 있다 (웹판, 설치형 내장 서버, 개발 서버)
-ALLOWED_ORIGINS = "https://sion-dev404.github.io,http://127.0.0.1:47615,http://localhost:5173,http://localhost:5199,http://localhost:5198"
+# 이 주소에서 연 편집기만 서버를 쓸 수 있다 (웹판, 설치형 내장 서버). 개발 주소는 .dev.vars에만 둔다
+ALLOWED_ORIGINS = "https://sion-dev404.github.io,http://127.0.0.1:47615"
 MAX_BYTES = "31457280"      # 문서 하나 최대 30MB (암호화된 크기)
 KEEP_VERSIONS = "20"        # 문서마다 남기는 버전 수
 CREATES_PER_DAY = "40"      # 접속 주소(IP) 하나가 하루에 만들 수 있는 문서 수

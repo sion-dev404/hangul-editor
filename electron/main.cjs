@@ -7,6 +7,24 @@ const http = require('http');
 const { execFile, spawn } = require('child_process');
 
 let win = null;
+// 점검용: HANGUL_EDITOR_SMOKE=1이면 창을 보이지 않게 열어 편집기가 뜨는지만 보고 끝낸다
+const SMOKE = process.env.HANGUL_EDITOR_SMOKE === '1';
+function smokeTest(w, origin) {
+  const out = [];
+  w.webContents.on('console-message', (e) => { const msg = String(e.message || ''); if (/Content.Security.Policy|Refused to/i.test(msg)) out.push('막힘: ' + msg.slice(0, 160)); });
+  setTimeout(async () => {
+    let ok = false, ipc = '';
+    try { ok = await w.webContents.executeJavaScript('!!window.__studio && !!window.desktop'); } catch (e) { out.push(String(e)); }
+    try { ipc = String(await w.webContents.executeJavaScript('window.desktop.hasHancom().then(()=>"통함").catch(e=>"막힘")')); } catch (e) { ipc = String(e); }
+    const text = [`SMOKE 주소=${origin} 편집기=${ok} 내부요청=${ipc} 막힌것=${out.length}`, ...out].join('\n');
+    if (process.env.HANGUL_EDITOR_SMOKE_OUT) fs.writeFileSync(process.env.HANGUL_EDITOR_SMOKE_OUT, text); else console.log(text);
+    app.exit(ok ? 0 : 1);
+  }, 12000);
+}
+let ORIGIN = null; // 편집기 화면 주소 (서버가 뜬 뒤 정해진다)
+// 우리 편집기 화면(같은 주소의 맨 위 화면)에서 온 요청만 받는다
+const fromUs = (e) => { try { return !!ORIGIN && !!e.senderFrame && new URL(e.senderFrame.url).origin === ORIGIN; } catch { return false; } };
+const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => { if (!fromUs(e)) throw new Error('허용되지 않은 요청'); return fn(e, ...a); });
 const DOC_RE = /\.(hwp|hwpx|docx)$/i;
 const ROOT = path.join(__dirname, '..', 'dist');
 const PORT = 47615; // 주소가 바뀌면 자동 저장 내용이 안 보이므로 고정한다
@@ -24,6 +42,8 @@ const MIME = {
 function startServer() {
   return new Promise((resolve) => {
     const srv = http.createServer((req, res) => {
+      const host = String(req.headers.host || '');
+      if (!/^(127\.0\.0\.1|localhost):\d+$/.test(host)) { res.writeHead(403); res.end(); return; }
       let p;
       try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); res.end(); return; }
       // 클라우드 로그인: 브라우저에서 Google 로그인을 마치면 1회용 코드를 들고 여기로 돌아온다.
@@ -45,7 +65,7 @@ function startServer() {
       if (!f.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
       fs.readFile(f, (err, data) => {
         if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
         res.end(data);
       });
     });
@@ -65,7 +85,9 @@ function readDoc(p) {
 
 let pendingFile = fileFromArgv(process.argv);
 
-if (!app.requestSingleInstanceLock()) {
+// 점검 모드는 사용자가 켜 둔 편집기와 겹치지 않게 따로 저장소를 쓰고, 한 개만 켜기 규칙을 건너뛴다
+if (SMOKE) app.setPath('userData', path.join(os.tmpdir(), 'hangul-editor-smoke'));
+if (!SMOKE && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
@@ -80,6 +102,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     const port = await startServer();
     const origin = `http://127.0.0.1:${port}`;
+    ORIGIN = origin;
     // 붙이기(클립보드)와 PC에 깔린 글꼴 사용은 이 프로그램 화면에만 허용한다
     const ALLOW = new Set(['clipboard-read', 'clipboard-sanitized-write', 'local-fonts']);
     session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(ALLOW.has(perm) && wc.getURL().startsWith(origin)));
@@ -90,12 +113,14 @@ if (!app.requestSingleInstanceLock()) {
       title: '한글 편집기',
       icon: path.join(__dirname, '..', 'build', 'icon.png'),
       autoHideMenuBar: true,
-      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
+      show: !SMOKE,
+      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, allowRunningInsecureContent: false, spellcheck: false },
     });
     win.setMenu(null);
     win.loadURL(`${origin}/app.html`);
+    if (SMOKE) smokeTest(win, origin);
     win.webContents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith(origin)) return { action: 'allow' }; // 인쇄 미리 보기 같은 편집기 자체 창
+      if (url.startsWith(origin + '/')) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } } }; // 인쇄 미리 보기 같은 편집기 자체 창
       if (/^https?:/i.test(url)) shell.openExternal(url);
       return { action: 'deny' };
     });
@@ -107,6 +132,10 @@ if (!app.requestSingleInstanceLock()) {
   // 한글 화면(rhwp)은 고친 내용이 있으면 beforeunload로 닫기를 막는다.
   // 브라우저는 확인 창을 띄우지만 Electron은 말없이 닫기를 취소하므로, 여기서 직접 묻는다.
   app.on('web-contents-created', (_e, wc) => {
+    // 편집기 화면이 바깥 사이트로 넘어가지 않게 한다 (링크는 기본 브라우저로)
+    wc.on('will-navigate', (ev, url) => { if (!ORIGIN || !url.startsWith(ORIGIN + '/')) { ev.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
+    wc.on('will-redirect', (ev, url) => { if (ORIGIN && !url.startsWith(ORIGIN + '/')) ev.preventDefault(); });
+    wc.on('will-attach-webview', (ev) => ev.preventDefault());
     wc.on('will-prevent-unload', (ev) => {
       const owner = BrowserWindow.fromWebContents(wc) || win;
       const choice = dialog.showMessageBoxSync(owner, {
@@ -124,13 +153,13 @@ if (!app.requestSingleInstanceLock()) {
   });
 }
 
-ipcMain.handle('initial-file', () => {
+handle('initial-file', () => {
   const f = pendingFile && readDoc(pendingFile);
   pendingFile = null;
   return f;
 });
 
-ipcMain.handle('open-dialog', async () => {
+handle('open-dialog', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: '문서 불러오기',
     properties: ['openFile'],
@@ -147,7 +176,7 @@ function hasHancom() {
     execFile('reg', ['query', 'HKCR\\HWPFrame.HwpObject'], { windowsHide: true }, (err) => resolve(!err));
   });
 }
-ipcMain.handle('has-hancom', hasHancom);
+handle('has-hancom', hasHancom);
 
 // 자동 점검용: 환경 변수로 저장 위치를 주면 대화 상자를 건너뛴다
 const askSave = (opt) => (process.env.HANGUL_EDITOR_SAVE_TO
@@ -164,7 +193,7 @@ function saveOptions(name, ext, dir) {
   };
 }
 
-ipcMain.handle('save-file', async (_e, { name, ext, data, dir }) => {
+handle('save-file', async (_e, { name, ext, data, dir }) => {
   const r = await askSave(saveOptions(name, ext, dir));
   if (r.canceled || !r.filePath) return null;
   fs.writeFileSync(r.filePath, Buffer.from(data));
@@ -209,7 +238,7 @@ async function hancomConvert(data, from, to) {
 }
 
 // 변환해서 파일로 저장 (저장 위치를 묻는다)
-ipcMain.handle('convert', async (_e, { name, data, from, to, dir }) => {
+handle('convert', async (_e, { name, data, from, to, dir }) => {
   if (!convertible(from, to)) return { ok: false, error: '지원하지 않는 형식' };
   const r = await askSave(saveOptions(name, to, dir));
   if (r.canceled || !r.filePath) return { canceled: true };
@@ -222,7 +251,7 @@ ipcMain.handle('convert', async (_e, { name, data, from, to, dir }) => {
 });
 
 // 변환한 내용을 화면으로 돌려준다 (워드 문서를 한글 엔진으로 열 때)
-ipcMain.handle('convert-bytes', async (_e, { data, from, to }) => {
+handle('convert-bytes', async (_e, { data, from, to }) => {
   if (!convertible(from, to)) return { ok: false, error: '지원하지 않는 형식' };
   try {
     return { ok: true, data: await hancomConvert(data, from, to) };
@@ -232,7 +261,7 @@ ipcMain.handle('convert-bytes', async (_e, { data, from, to }) => {
 });
 
 // 지금 문서를 임시 파일로 내보내 실제 한글 프로그램에서 열어 본다 (원본과 똑같은지 확인용)
-ipcMain.handle('open-in-hangul', async (_e, { name, data }) => {
+handle('open-in-hangul', async (_e, { name, data }) => {
   try {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hangul-editor-view-'));
     const f = path.join(tmp, `${String(name || '문서').replace(/[\\/:*?"<>|]/g, '_')}.hwp`);

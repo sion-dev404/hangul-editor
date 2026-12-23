@@ -1,7 +1,7 @@
 {
   "name": "hangul-editor",
   "private": true,
-  "version": "3.5.1",
+  "version": "3.5.2",
   "description": "한글 문서를 워드 방식으로 편집하는 프로그램",
   "author": "sion-dev404",
   "type": "module",
@@ -19,8 +19,8 @@
     "@rhwp/core": "^0.9.0",
     "@rhwp/editor": "^0.9.0",
     "docx": "^9.5.1",
-    "electron": "^33.0.0",
-    "electron-builder": "^25.1.8",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "jszip": "^3.10.1",
     "vite": "^6.0.0"
   },

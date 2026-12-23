@@ -17,6 +17,13 @@
 - **이 편집기로 저장한 docx**에는 원본 HTML(`hangulEditor/content.xml`)과 `word/document.xml`의 지문(`docHash`)을 넣는다. 다른 프로그램에서 고쳐 지문이 다르면 원본 대신 워드 내용을 읽는다.
 - **한글 → 워드(hwpx-import)**: 문서에 저장된 줄 배치(lineseg)로 줄 높이를 정하고, 떠 있는 그림은 같은 기준·거리의 떠 있는 그림으로, 바탕쪽 그림은 머리글 안 "글 뒤" 그림으로, 글 없는 도형(배경 띠·점선 답 칸)은 덮는 문단의 음영·테두리로 옮긴다. WMF 그림은 `src/wmf.js`가 PNG로 그린다.
 
+## 보안 (3.5.2)
+- 문서에서 온 HTML은 `src/main.js`의 `sanitize()`를 꼭 거친다(위험 태그·on속성·javascript:/vbscript:/HTML data: 주소 제거). 시험: 공격 코드를 숨긴 docx(편집기 전용 원본 칸 + 맞춘 지문)를 열어 실행 안 됨을 확인.
+- CSP: `app.html`·`index.html`은 meta, 스튜디오(`public/studio/index.html`·`print.html`)는 `tools/studio-csp.mjs`(patch-studio가 부름). 인라인 스크립트 금지 → 홍보 페이지 스크립트는 `public/landing/redirect.js`·`landing.js`. 새 외부 주소(글꼴·API)를 쓰면 CSP에 더해야 한다. 스튜디오 글꼴은 cdn.jsdelivr.net.
+- 설치판: `sandbox: true`, 바깥 주소로 이동·리다이렉트·웹뷰 금지, IPC는 `handle()`로 감싸 우리 화면(ORIGIN)에서 온 요청만, 내장 서버는 Host가 127.0.0.1/localhost일 때만. 점검 모드: `HANGUL_EDITOR_SMOKE=1 HANGUL_EDITOR_SMOKE_OUT=결과파일 electron .` → 창 없이 띄워 편집기·내부 요청·CSP 막힘을 적고 끝냄(사용자가 켜 둔 편집기와 겹치지 않게 저장소를 따로 씀). Electron 45, electron-builder 26. npm 11은 설치 스크립트를 막으므로 Electron을 새로 깔면 `node node_modules/electron/install.js`.
+- 서버: `secure()`가 모든 응답에 HSTS·CSP·nosniff·Permissions-Policy, 500 오류는 내용 숨김, 관리 API는 IP당 하루 20번 틀리면 429(Limiter `/peek`). 실제 `ALLOWED_ORIGINS`는 웹판·설치판만, 개발 주소는 `cloud/.dev.vars`. 로컬 시험은 `wrangler dev --persist-to <빈 폴더>`(잠금 기록이 남지 않게).
+- GitHub: 취약점 알림·Dependabot 보안 고침·비밀값 검사(푸시 보호) 켜짐, `.github/dependabot.yml`.
+
 ## 웹판 주소 구성 (홍보 페이지)
 - `index.html` = 홍보 페이지(검색에 걸리는 첫 화면, 제목·설명·og·FAQ 구조화 자료). "지금 시작하기" → `app.html`(편집기). 그림은 `public/landing/`(editor.png = 편집기 화면, og.png = 링크 미리보기 1200×630, icon-180.png). `public/robots.txt`, `public/sitemap.xml`.
 - 편집기는 `app.html`. 설치형(`electron/main.cjs`)도 `app.html`을 연다. 공유 링크는 `.../app.html#cloud=…`(`src/cloud.js` WEB_URL). 예전 링크 `.../hangul-editor/#cloud=…`는 `index.html` 맨 앞 스크립트가 `app.html`로 넘긴다.

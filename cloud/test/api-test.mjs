@@ -269,5 +269,14 @@ await admin('delete', ADMIN, { id: mine[0]?.id });
 ok(!((await (await admin('list', ADMIN)).json()).items || []).some((i) => i.msg.startsWith(tag)), '운영자가 문의 지우기');
 const ap = await fetch(API + '/admin');
 ok(ap.status === 200 && /noindex/.test(await ap.text()) && ap.headers.get('X-Frame-Options') === 'DENY', '문의함 페이지: 검색 제외·다른 사이트에 끼워 넣기 금지');
+// 보안 머리글
+const hp = await fetch(API + '/privacy');
+ok(/max-age=/.test(hp.headers.get('Strict-Transport-Security') || '') && hp.headers.get('X-Content-Type-Options') === 'nosniff' && /frame-ancestors 'none'/.test(hp.headers.get('Content-Security-Policy') || ''), '페이지에 보안 머리글(HSTS·nosniff·CSP)');
+const hj = await req('/api/me');
+ok(hj.headers.get('X-Content-Type-Options') === 'nosniff' && /default-src 'none'/.test(hj.headers.get('Content-Security-Policy') || ''), 'API 응답에도 보안 머리글');
+// 관리 열쇠 무작정 맞히기: 하루 20번 틀리면 맞는 열쇠도 막힘
+let locked = false;
+for (let i = 0; i < 22; i++) { const r = await admin('list', 'guess-guess-guess-guess-' + i); if (r.status === 429) { locked = true; break; } }
+ok(locked && (await admin('list', ADMIN)).status === 429, '관리 열쇠를 계속 틀리면 그 접속 주소는 하루 동안 막힘');
 console.log(fail ? `\n실패 ${fail}개` : '\n모두 통과');
 process.exit(fail ? 1 : 0);
